@@ -1671,4 +1671,46 @@ const mbedtls_pk_info_t mbedtls_pk_rsa_opaque_info = {
 
 #endif /* MBEDTLS_USE_PSA_CRYPTO */
 
+#if defined(MBEDTLS_ECDSA_C)
+static int pk_is_p256( const mbedtls_pk_context *pk )
+{
+    const mbedtls_ecp_keypair *ec = mbedtls_pk_ec( *pk );
+
+    return( ec != NULL && ec->grp.id == MBEDTLS_ECP_DP_SECP256R1 );
+}
+#endif /* MBEDTLS_ECDSA_C */
+
+int mbedtls_pk_check_cert_sig( const mbedtls_pk_context *issuer,
+                               const mbedtls_pk_context *subject,
+                               mbedtls_pk_type_t sig_pk, size_t sig_len,
+                               size_t read_len )
+{
+    switch( sig_pk )
+    {
+#if defined(MBEDTLS_RSA_C)
+        case MBEDTLS_PK_RSA:
+        case MBEDTLS_PK_RSASSA_PSS:
+            if( mbedtls_pk_get_type( issuer ) != MBEDTLS_PK_RSA ||
+                mbedtls_pk_get_type( subject ) != MBEDTLS_PK_RSA )
+                return( MBEDTLS_ERR_PK_TYPE_MISMATCH );
+            if( mbedtls_pk_get_bitlen( issuer ) != read_len * 8 ||
+                sig_len != read_len )
+                return( MBEDTLS_ERR_PK_SIG_LEN_MISMATCH );
+            return( 0 );
+#endif /* MBEDTLS_RSA_C */
+
+#if defined(MBEDTLS_ECDSA_C)
+        case MBEDTLS_PK_ECDSA:
+            if( ! pk_is_p256( issuer ) || ! pk_is_p256( subject ) )
+                return( MBEDTLS_ERR_PK_TYPE_MISMATCH );
+            if( read_len != 64 )
+                return( MBEDTLS_ERR_PK_SIG_LEN_MISMATCH );
+            return( 0 );
+#endif /* MBEDTLS_ECDSA_C */
+
+        default:
+            return( MBEDTLS_ERR_PK_TYPE_MISMATCH );
+    }
+}
+
 #endif /* MBEDTLS_PK_C */

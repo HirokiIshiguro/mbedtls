@@ -8,6 +8,7 @@
 #include "mbedtls/oid.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/error.h"
+#include "pk_wrap.h"
 #include "string.h"
 
 #if MBEDTLS_X509_MAX_INTERMEDIATE_CA > 19
@@ -611,6 +612,43 @@ exit:
     mbedtls_x509_crt_restart_free( &rs_ctx );
     mbedtls_x509_crt_free( &crt );
     mbedtls_x509_crt_free( &ca );
+}
+/* END_CASE */
+
+/* BEGIN_CASE depends_on:MBEDTLS_FS_IO:MBEDTLS_X509_CRT_PARSE_C */
+void x509_check_chain_sig( char *chain_file, char *ca_file )
+{
+    mbedtls_x509_crt chain, ca;
+    const mbedtls_x509_crt *cur, *issuer;
+    uint32_t flags = 0;
+    size_t key_len;
+
+    mbedtls_x509_crt_init( &chain );
+    mbedtls_x509_crt_init( &ca );
+    USE_PSA_INIT( );
+
+    TEST_EQUAL( mbedtls_x509_crt_parse_file( &chain, chain_file ), 0 );
+    TEST_EQUAL( mbedtls_x509_crt_parse_file( &ca, ca_file ), 0 );
+    TEST_EQUAL( mbedtls_x509_crt_verify( &chain, &ca, NULL, NULL, &flags,
+                                         NULL, NULL ), 0 );
+
+    for( cur = &chain; cur != NULL; cur = cur->next )
+    {
+        issuer = cur->next != NULL ? cur->next : &ca;
+        key_len = mbedtls_pk_get_len( &issuer->pk );
+        TEST_EQUAL( mbedtls_pk_check_cert_sig( &issuer->pk, &cur->pk,
+                                               cur->sig_pk, cur->sig.len,
+                                               key_len ), 0 );
+        TEST_EQUAL( mbedtls_pk_check_cert_sig( &issuer->pk, &cur->pk,
+                                               cur->sig_pk, cur->sig.len - 1,
+                                               key_len ),
+                    MBEDTLS_ERR_PK_SIG_LEN_MISMATCH );
+    }
+
+exit:
+    mbedtls_x509_crt_free( &chain );
+    mbedtls_x509_crt_free( &ca );
+    USE_PSA_DONE( );
 }
 /* END_CASE */
 

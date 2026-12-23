@@ -2473,6 +2473,44 @@ static int x509_crt_verifycrl( mbedtls_x509_crt *crt, mbedtls_x509_crt *ca,
 }
 #endif /* MBEDTLS_X509_CRL_PARSE_C */
 
+#if defined(TSIP_TLS_API_ENABLE) && !defined(TSIP_TLS13_CERTVERIFY_ONLY)
+#define X509_TSIP_PUBLIC_KEY_TYPE_RSASSA_PSS  3u
+
+/*
+ * Check that the signature of 'child' has the length that TSIP reads for
+ * 'tsip_key_type', and that this type matches the key of 'parent'.
+ * Call this before every certificate verification with TSIP.
+ */
+static int x509_crt_check_tsip_sig( const mbedtls_x509_crt *child,
+                                    const mbedtls_x509_crt *parent,
+                                    uint32_t tsip_key_type )
+{
+    size_t read_len;
+
+    switch( tsip_key_type )
+    {
+        case R_TSIP_TLS_PUBLIC_KEY_TYPE_RSA2048:
+        case X509_TSIP_PUBLIC_KEY_TYPE_RSASSA_PSS:
+            read_len = 256;
+            break;
+        case R_TSIP_TLS_PUBLIC_KEY_TYPE_RSA4096:
+            read_len = 512;
+            break;
+        case R_TSIP_TLS_PUBLIC_KEY_TYPE_ECDSA_P256:
+            read_len = 64;
+            break;
+        default:
+            return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
+    }
+
+    if( mbedtls_pk_check_cert_sig( &parent->pk, &child->pk, child->sig_pk,
+                                   child->sig.len, read_len ) != 0 )
+        return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
+
+    return( 0 );
+}
+#endif /* TSIP_TLS_API_ENABLE && !TSIP_TLS13_CERTVERIFY_ONLY */
+
 /*
  * Check the signature of a certificate by its parent
  */
@@ -2483,6 +2521,7 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
 #if defined(TSIP_TLS_API_ENABLE) && !defined(TSIP_TLS13_CERTVERIFY_ONLY)
     uint32_t    pubkey_type;
     uint32_t    pubkey_outputtype;
+    const mbedtls_x509_crt *issuer; /* issuer of 'child' below the trusted root */
     size_t      c_keybitlen = mbedtls_pk_get_bitlen( &child->pk );
     size_t      p_keybitlen = mbedtls_pk_get_bitlen( &parent->pk );
     mbedtls_rsa_context *tmprsa;
@@ -2573,15 +2612,11 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
             if( ( child->sig_pk == MBEDTLS_PK_RSA ) ||
                 ( child->sig_pk == MBEDTLS_PK_RSASSA_PSS ) )
             {
-#if defined(MBEDTLS_THREADING_C)
-                if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
-                    return( ret );
-#endif /* MBEDTLS_THREADING_C */
                 tmprsa = mbedtls_pk_rsa( child->pk );
 
                 if( child->sig_pk == MBEDTLS_PK_RSASSA_PSS )
                 {
-                    pubkey_type = pubkey_outputtype = 3; // 3:RSASSA-PSS
+                    pubkey_type = pubkey_outputtype = X509_TSIP_PUBLIC_KEY_TYPE_RSASSA_PSS;
                 }
                 else
                 {
@@ -2596,6 +2631,13 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
                         pubkey_outputtype = R_TSIP_TLS_PUBLIC_KEY_TYPE_RSA4096;
                 }
 
+                if( x509_crt_check_tsip_sig( child, parent, pubkey_type ) != 0 )
+                    return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
+
+#if defined(MBEDTLS_THREADING_C)
+                if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
+                    return( ret );
+#endif /* MBEDTLS_THREADING_C */
                 if( pubkey_type != pubkey_outputtype )
                 {
                     APP_ALL_PRINT( 5, "R_TSIP_TlsCertificateVerificationExtension rootca rsa \r\n" );
@@ -2725,21 +2767,18 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
                 while ( crt_verify_cnt > 0 )
                 {
                     crt_verify_cnt -= 1;
+                    issuer = child;
                     child = get_ver_chain[crt_verify_cnt].crt;
 
-#if defined(MBEDTLS_THREADING_C)
-                    if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
-                        return( ret );
-#endif /* MBEDTLS_THREADING_C */
                     tmprsa = mbedtls_pk_rsa( child->pk );
 
                     if( child->sig_pk == MBEDTLS_PK_RSASSA_PSS )
                     {
-                        pubkey_type = pubkey_outputtype = 3;  // 3：RSASSA-PSS
+                        pubkey_type = pubkey_outputtype = X509_TSIP_PUBLIC_KEY_TYPE_RSASSA_PSS;
                     }
                     else
                     {
-                        p_keybitlen = c_keybitlen;
+                        p_keybitlen = mbedtls_pk_get_bitlen( &issuer->pk );
                         c_keybitlen = mbedtls_pk_get_bitlen( &child->pk );
                         if( p_keybitlen == 2048 ) // 0:RSA 2048bit 1:RSA 4096bit
                             pubkey_type = R_TSIP_TLS_PUBLIC_KEY_TYPE_RSA2048;
@@ -2752,6 +2791,13 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
                             pubkey_outputtype = R_TSIP_TLS_PUBLIC_KEY_TYPE_RSA4096;
                     }
 
+                    if( x509_crt_check_tsip_sig( child, issuer, pubkey_type ) != 0 )
+                        return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
+
+#if defined(MBEDTLS_THREADING_C)
+                    if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
+                        return( ret );
+#endif /* MBEDTLS_THREADING_C */
                     if( pubkey_type != pubkey_outputtype )
                     {
                         APP_ALL_PRINT( 5, "R_TSIP_TlsCertificateVerificationExtension server rsa \r\n" );
@@ -2821,7 +2867,9 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
                 uint8_t parse_sig_data[64] = {0};
                 tmpecp = mbedtls_pk_ec( child->pk );
 
-                if( mbedtls_pk_ecdsa_sig_to_raw( child->sig.p, child->sig.len,
+                if( x509_crt_check_tsip_sig( child, parent,
+                                             R_TSIP_TLS_PUBLIC_KEY_TYPE_ECDSA_P256 ) != 0 ||
+                    mbedtls_pk_ecdsa_sig_to_raw( child->sig.p, child->sig.len,
                                                  parse_sig_data, 32 ) != 0 )
                     return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
 
@@ -2862,11 +2910,14 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
                 while( crt_verify_cnt > 0 )
                 {
                     crt_verify_cnt -= 1;
+                    issuer = child;
                     child = get_ver_chain[crt_verify_cnt].crt;
 
                     tmpecp = mbedtls_pk_ec( child->pk );
 
-                    if( mbedtls_pk_ecdsa_sig_to_raw( child->sig.p, child->sig.len,
+                    if( x509_crt_check_tsip_sig( child, issuer,
+                                                 R_TSIP_TLS_PUBLIC_KEY_TYPE_ECDSA_P256 ) != 0 ||
+                        mbedtls_pk_ecdsa_sig_to_raw( child->sig.p, child->sig.len,
                                                      parse_sig_data, 32 ) != 0 )
                         return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
 
@@ -3234,11 +3285,16 @@ static int x509_crt_check_ee_locally_trusted(
             if( ( crt->sig_pk == MBEDTLS_PK_RSA ) ||
                 ( crt->sig_pk == MBEDTLS_PK_RSASSA_PSS ) )
             {
+                tmprsa = mbedtls_pk_rsa( crt->pk );
+
+                if( x509_crt_check_tsip_sig( crt, crt,
+                                             R_TSIP_TLS_PUBLIC_KEY_TYPE_RSA2048 ) != 0 )
+                    return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
+
 #if defined(MBEDTLS_THREADING_C)
                 if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
                     return( ret );
 #endif /* MBEDTLS_THREADING_C */
-                tmprsa = mbedtls_pk_rsa( crt->pk );
 
                 APP_ALL_PRINT( 5, "R_TSIP_TlsCertificateVerification server rsa." );
                 tsip_ret = R_TSIP_TlsCertificateVerification(
@@ -3313,7 +3369,9 @@ static int x509_crt_check_ee_locally_trusted(
 
                 tmpecp = mbedtls_pk_ec( crt->pk );
 
-                if( mbedtls_pk_ecdsa_sig_to_raw( crt->sig.p, crt->sig.len,
+                if( x509_crt_check_tsip_sig( crt, crt,
+                                             R_TSIP_TLS_PUBLIC_KEY_TYPE_ECDSA_P256 ) != 0 ||
+                    mbedtls_pk_ecdsa_sig_to_raw( crt->sig.p, crt->sig.len,
                                                  parse_sig_data, 32 ) != 0 )
                     return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
 
