@@ -6,6 +6,7 @@
 #include "mbedtls/base64.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/rsa.h"
+#include "pk_wrap.h"
 
 #include <limits.h>
 #include <stdint.h>
@@ -634,6 +635,29 @@ void pk_ec_test_vec( int type, int id, data_t * key, data_t * hash,
 exit:
     mbedtls_pk_free( &pk );
     USE_PSA_DONE( );
+}
+/* END_CASE */
+
+/* BEGIN_CASE depends_on:MBEDTLS_ECDSA_C */
+void pk_ecdsa_sig_to_raw( data_t *sig, data_t *expected, int expected_ret )
+{
+    unsigned char *exact = NULL;
+    unsigned char *raw = NULL;
+
+    /* Exact-size heap buffers, so that memory checkers see any overflow. */
+    ASSERT_ALLOC( exact, sig->len );
+    memcpy( exact, sig->x, sig->len );
+    ASSERT_ALLOC( raw, 64 );
+    memset( raw, 0xff, 64 );
+
+    TEST_EQUAL( mbedtls_pk_ecdsa_sig_to_raw( exact, sig->len, raw, 32 ),
+                expected_ret );
+    if( expected_ret == 0 )
+        ASSERT_COMPARE( raw, 64, expected->x, expected->len );
+
+exit:
+    mbedtls_free( exact );
+    mbedtls_free( raw );
 }
 /* END_CASE */
 

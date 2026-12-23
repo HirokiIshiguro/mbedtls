@@ -129,6 +129,14 @@ extern const mbedtls_pk_info_t mbedtls_eckeydh_info;
 
 #if defined(MBEDTLS_ECDSA_C)
 extern const mbedtls_pk_info_t mbedtls_ecdsa_info;
+
+/*
+ * Convert a DER-encoded ECDSA signature to r || s, each left-padded with zeros
+ * to int_size bytes. raw must have room for 2 * int_size bytes. Fails if r or s
+ * does not fit in int_size bytes or if sig_len is not the exact length.
+ */
+int mbedtls_pk_ecdsa_sig_to_raw( const unsigned char *sig, size_t sig_len,
+                                 unsigned char *raw, size_t int_size );
 #endif
 
 #if defined(MBEDTLS_PK_RSA_ALT_SUPPORT)

@@ -92,6 +92,7 @@
 #if defined(TSIP_TLS_API_ENABLE)
 #include <platform.h> /* include bsp's platform.h before r_tsip_rx_if.h */
 #include "r_tsip_rx_if.h"
+#include "pk_wrap.h"
 #if defined(MBEDTLS_THREADING_C)
 extern mbedtls_threading_mutex_t mutexUseTsip;
 #endif /* MBEDTLS_THREADING_C */
@@ -2565,8 +2566,6 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
 #if defined(MBEDTLS_THREADING_C)
         int ret;
 #endif /* MBEDTLS_THREADING_C */
-        int r_pos, w_pos = 0;
-        int r_len, s_len, w_len = 0;
 
         if( ( get_parent_is_trusted_flag == 1 ) &&
              ( rootCA_cert_pflag == 1 ) )
@@ -2820,47 +2819,11 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
             else if( child->sig_pk == MBEDTLS_PK_ECDSA )
             {
                 uint8_t parse_sig_data[64] = {0};
-                uint8_t dummy_sig_data[72] = {0};
                 tmpecp = mbedtls_pk_ec( child->pk );
 
-                memcpy( dummy_sig_data, child->sig.p, 72 );
-                memset( parse_sig_data, 0x00, 64 );
-
-                /* copy r of ECDSA signature data */
-                r_pos = 3;
-                w_pos = 0;
-                r_len = dummy_sig_data[r_pos++];
-                w_len = r_len;
-                /* in the case that r length is 33 byte including padding byte */
-                if( r_len == 33 )
-                {
-                    r_pos++; // skip padding byte
-                    w_len--; // copy size is 32 bytes
-                }
-                /* length of r is less than 32 bytes */
-                else if( r_len <= 31 )
-                {
-                    w_pos += (32 - r_len);
-                }
-                memcpy( &parse_sig_data[w_pos], &dummy_sig_data[r_pos], w_len );
-
-                /* copy s of ECDSA signature data */
-                r_pos += (w_len + 1); // consider of tag(0x02) byte
-                w_pos += w_len;
-                s_len = dummy_sig_data[r_pos++];
-                w_len = s_len;
-                /* in the case that s length is 33 byte including padding byte */
-                if( s_len == 33 )
-                {
-                    r_pos++;
-                    w_len--;
-                }
-                /* length of s is less than 32 bytes */
-                else if( s_len <= 31 )
-                {
-                    w_pos += (32 - s_len);
-                }
-                memcpy( &parse_sig_data[w_pos], &dummy_sig_data[r_pos], w_len );
+                if( mbedtls_pk_ecdsa_sig_to_raw( child->sig.p, child->sig.len,
+                                                 parse_sig_data, 32 ) != 0 )
+                    return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
 
 #if defined(MBEDTLS_THREADING_C)
                 if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
@@ -2903,44 +2866,9 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
 
                     tmpecp = mbedtls_pk_ec( child->pk );
 
-                    memcpy( dummy_sig_data, child->sig.p, 72 );
-                    memset( parse_sig_data, 0x00, 64 );
-
-                    /* copy r of ECDSA signature data */
-                    r_pos = 3;
-                    w_pos = 0;
-                    r_len = dummy_sig_data[r_pos++];
-                    w_len = r_len;
-                    /* in the case that r length is 33 byte including padding byte */
-                    if( r_len == 33 )
-                    {
-                        r_pos++; // skip padding byte
-                        w_len--; // copy size is 32 bytes
-                    }
-                    /* length of r is less than 32 bytes */
-                    else if( r_len <= 31 )
-                    {
-                        w_pos += (32 - r_len);
-                    }
-                    memcpy( &parse_sig_data[w_pos], &dummy_sig_data[r_pos], w_len );
-
-                    /* copy s of ECDSA signature data */
-                    r_pos += (w_len + 1); // consider of tag(0x02) byte
-                    w_pos += w_len;
-                    s_len = dummy_sig_data[r_pos++];
-                    w_len = s_len;
-                    /* in the case that s length is 33 byte including padding byte */
-                    if( s_len == 33 )
-                    {
-                        r_pos++;
-                        w_len--;
-                    }
-                    /* length of s is less than 32 bytes */
-                    else if( s_len <= 31 )
-                    {
-                        w_pos += (32 - s_len);
-                    }
-                    memcpy( &parse_sig_data[w_pos], &dummy_sig_data[r_pos], w_len );
+                    if( mbedtls_pk_ecdsa_sig_to_raw( child->sig.p, child->sig.len,
+                                                     parse_sig_data, 32 ) != 0 )
+                        return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
 
 #if defined(MBEDTLS_THREADING_C)
                     if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
@@ -3382,50 +3310,12 @@ static int x509_crt_check_ee_locally_trusted(
             else if( crt->sig_pk == MBEDTLS_PK_ECDSA )
             {
                 uint8_t parse_sig_data[64] = {0};
-                uint8_t dummy_sig_data[72] = {0};
-                int r_pos, w_pos = 0;
-                int r_len, s_len, w_len = 0;
 
                 tmpecp = mbedtls_pk_ec( crt->pk );
 
-                memcpy( dummy_sig_data, crt->sig.p, 72 );
-                memset( parse_sig_data, 0x00, 64 );
-
-                /* copy r of ECDSA signature data */
-                r_pos = 3;
-                w_pos = 0;
-                r_len = dummy_sig_data[r_pos++];
-                w_len = r_len;
-                /* in the case that r length is 33 byte including padding byte */
-                if( r_len == 33 )
-                {
-                    r_pos++; // skip padding byte
-                    w_len--; // copy size is 32 bytes
-                }
-                /* length of r is less than 32 bytes */
-                else if( r_len <= 31 )
-                {
-                    w_pos += (32 - r_len);
-                }
-                memcpy( &parse_sig_data[w_pos], &dummy_sig_data[r_pos], w_len );
-
-                /* copy s of ECDSA signature data */
-                r_pos += (w_len + 1); // consider of tag(0x02) byte
-                w_pos += w_len;
-                s_len = dummy_sig_data[r_pos++];
-                w_len = s_len;
-                /* in the case that s length is 33 byte including padding byte */
-                if( s_len == 33 )
-                {
-                    r_pos++;
-                    w_len--;
-                }
-                /* length of s is less than 32 bytes */
-                else if( s_len <= 31 )
-                {
-                    w_pos += (32 - s_len);
-                }
-                memcpy( &parse_sig_data[w_pos], &dummy_sig_data[r_pos], w_len );
+                if( mbedtls_pk_ecdsa_sig_to_raw( crt->sig.p, crt->sig.len,
+                                                 parse_sig_data, 32 ) != 0 )
+                    return( MBEDTLS_ERR_X509_INVALID_SIGNATURE );
 
 #if defined(MBEDTLS_THREADING_C)
                 if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )

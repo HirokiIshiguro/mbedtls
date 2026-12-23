@@ -491,7 +491,7 @@ static int tls_prf_sha256( const unsigned char *secret, size_t slen,
                            const unsigned char *random, size_t rlen,
                            unsigned char *dstbuf, size_t dlen );
 static void ssl_calc_verify_tls_sha256( const mbedtls_ssl_context *,unsigned char*, size_t * );
-static void ssl_calc_finished_tls_sha256( mbedtls_ssl_context *,unsigned char *, int );
+static int ssl_calc_finished_tls_sha256( mbedtls_ssl_context *,unsigned char *, int );
 
 #endif /* MBEDTLS_SHA256_C */
 
@@ -503,7 +503,7 @@ static int tls_prf_sha384( const unsigned char *secret, size_t slen,
                            unsigned char *dstbuf, size_t dlen );
 
 static void ssl_calc_verify_tls_sha384( const mbedtls_ssl_context *, unsigned char*, size_t * );
-static void ssl_calc_finished_tls_sha384( mbedtls_ssl_context *, unsigned char *, int );
+static int ssl_calc_finished_tls_sha384( mbedtls_ssl_context *, unsigned char *, int );
 #endif /* MBEDTLS_SHA384_C */
 
 static size_t ssl_session_save_tls12( const mbedtls_ssl_session *session,
@@ -7171,23 +7171,22 @@ exit:
 #endif /* MBEDTLS_KEY_EXCHANGE_WITH_CERT_ENABLED */
 
 #if defined(MBEDTLS_SHA256_C)
-static void ssl_calc_finished_tls_sha256(
+static int ssl_calc_finished_tls_sha256(
                 mbedtls_ssl_context *ssl, unsigned char *buf, int from )
 {
     int len = 12;
     const char *sender;
     unsigned char padbuf[32];
 #if defined(MBEDTLS_USE_PSA_CRYPTO)
+    int ret;
     size_t hash_size;
     psa_hash_operation_t sha256_psa = PSA_HASH_OPERATION_INIT;
     psa_status_t status;
 #else
+    int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
     mbedtls_sha256_context sha256;
 #if defined(TSIP_TLS_API_ENABLE)
     e_tsip_err_t tsip_ret;
-#if defined(MBEDTLS_THREADING_C)
-    int ret;
-#endif /* MBEDTLS_THREADING_C */
     uint8_t hash_val[32]; // hash value
     uint32_t hash_len;    // hash length
 #endif /* TSIP_TLS_API_ENABLE */
@@ -7210,19 +7209,19 @@ static void ssl_calc_finished_tls_sha256(
     if( status != PSA_SUCCESS )
     {
         MBEDTLS_SSL_DEBUG_MSG( 2, ( "PSA hash clone failed" ) );
-        return;
+        return( psa_ssl_status_to_mbedtls( status ) );
     }
 
     status = psa_hash_finish( &sha256_psa, padbuf, sizeof( padbuf ), &hash_size );
     if( status != PSA_SUCCESS )
     {
         MBEDTLS_SSL_DEBUG_MSG( 2, ( "PSA hash finish failed" ) );
-        return;
+        return( psa_ssl_status_to_mbedtls( status ) );
     }
     MBEDTLS_SSL_DEBUG_BUF( 3, "PSA calculated padbuf", padbuf, 32 );
 
-    ssl->handshake->tls_prf( session->master, 48, sender,
-                             padbuf, 32, buf, len );
+    ret = ssl->handshake->tls_prf( session->master, 48, sender,
+                                   padbuf, 32, buf, len );
 
     MBEDTLS_SSL_DEBUG_BUF( 3, "calc finished result", buf, len );
 
@@ -7234,10 +7233,12 @@ static void ssl_calc_finished_tls_sha256(
 #endif /* TSIP_TLS_API_ENABLE && MBEDTLS_FUNC_ENABLE */
 #if defined(MBEDTLS_FUNC_ENABLE)
     {
+#if defined(TSIP_TLS_API_ENABLE)
         if( ssl->disable_tsip_tls_accel != 0U )
         {
             MBEDTLS_SSL_DEBUG_MSG( 2, ( "using software finished-data fallback" ) );
         }
+#endif /* TSIP_TLS_API_ENABLE */
         mbedtls_sha256_init( &sha256 );
 
         MBEDTLS_SSL_DEBUG_MSG( 2, ( "=> calc  finished tls sha256" ) );
@@ -7255,11 +7256,13 @@ static void ssl_calc_finished_tls_sha256(
                                 sha256.state, sizeof( sha256.state ) );
 #endif
 
-        mbedtls_sha256_finish( &sha256, padbuf );
+        ret = mbedtls_sha256_finish( &sha256, padbuf );
         mbedtls_sha256_free( &sha256 );
+        if( ret != 0 )
+            return( ret );
 
-        ssl->handshake->tls_prf( session->master, 48, sender,
-                                 padbuf, 32, buf, len );
+        ret = ssl->handshake->tls_prf( session->master, 48, sender,
+                                       padbuf, 32, buf, len );
 
         MBEDTLS_SSL_DEBUG_BUF( 3, "calc finished result", buf, len );
 
@@ -7279,7 +7282,7 @@ static void ssl_calc_finished_tls_sha256(
         if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
         {
             APP_ALL_PRINT( 1, "mbedtls_mutex_lock failed ret:%d\r\n", ret );
-            return;
+            return( ret );
         }
 #endif /* MBEDTLS_THREADING_C */
         tsip_tls_sha256_clone( &bk_shactx,
@@ -7294,7 +7297,7 @@ static void ssl_calc_finished_tls_sha256(
         if( TSIP_SUCCESS != tsip_ret )
         {
             APP_ALL_PRINT( 1, "R_TSIP_Sha256Final ret:%d \r\n", tsip_ret );
-            return;
+            return( MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
         }
         tsip_tls_sha256_clone( &ssl->handshake->tsip_handshake_sha,
                                &bk_shactx );
@@ -7306,7 +7309,7 @@ static void ssl_calc_finished_tls_sha256(
             if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
             {
                 APP_ALL_PRINT( 1, "mbedtls_mutex_lock failed ret:%d\r\n", ret );
-                return;
+                return( ret );
             }
 #endif /* MBEDTLS_THREADING_C */
             tsip_ret = R_TSIP_TlsGenerateVerifyData(
@@ -7320,7 +7323,7 @@ static void ssl_calc_finished_tls_sha256(
             if( TSIP_SUCCESS != tsip_ret )
             {
                 APP_ALL_PRINT( 1, "Client R_TSIP_TlsGenerateVerifyData tsip_ret:%d \r\n", tsip_ret );
-                return;
+                return( MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
             }
             gTsipTlsProbeVerifyDataTsipCalls++;
         }
@@ -7331,7 +7334,7 @@ static void ssl_calc_finished_tls_sha256(
             if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
             {
                 APP_ALL_PRINT( 1, "mbedtls_mutex_lock failed ret:%d\r\n", ret );
-                return;
+                return( ret );
             }
 #endif /* MBEDTLS_THREADING_C */
             tsip_ret = R_TSIP_TlsGenerateVerifyData(
@@ -7345,27 +7348,31 @@ static void ssl_calc_finished_tls_sha256(
             if( TSIP_SUCCESS != tsip_ret )
             {
                 APP_ALL_PRINT( 1, "Server R_TSIP_TlsGenerateVerifyData tsip_ret:%d \r\n", tsip_ret );
-                return;
+                return( MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
             }
             gTsipTlsProbeVerifyDataTsipCalls++;
         }
+        ret = 0;
     }
 #endif /* TSIP_TLS_API_ENABLE */
 #endif /* MBEDTLS_USE_PSA_CRYPTO */
 
     MBEDTLS_SSL_DEBUG_MSG( 2, ( "<= calc  finished" ) );
+
+    return( ret );
 }
 #endif /* MBEDTLS_SHA256_C */
 
 
 #if defined(MBEDTLS_SHA384_C)
 
-static void ssl_calc_finished_tls_sha384(
+static int ssl_calc_finished_tls_sha384(
                 mbedtls_ssl_context *ssl, unsigned char *buf, int from )
 {
     int len = 12;
     const char *sender;
     unsigned char padbuf[48];
+    int ret;
 #if defined(MBEDTLS_USE_PSA_CRYPTO)
     size_t hash_size;
     psa_hash_operation_t sha384_psa = PSA_HASH_OPERATION_INIT;
@@ -7391,14 +7398,14 @@ static void ssl_calc_finished_tls_sha384(
     if( status != PSA_SUCCESS )
     {
         MBEDTLS_SSL_DEBUG_MSG( 2, ( "PSA hash clone failed" ) );
-        return;
+        return( psa_ssl_status_to_mbedtls( status ) );
     }
 
     status = psa_hash_finish( &sha384_psa, padbuf, sizeof( padbuf ), &hash_size );
     if( status != PSA_SUCCESS )
     {
         MBEDTLS_SSL_DEBUG_MSG( 2, ( "PSA hash finish failed" ) );
-        return;
+        return( psa_ssl_status_to_mbedtls( status ) );
     }
     MBEDTLS_SSL_DEBUG_BUF( 3, "PSA calculated padbuf", padbuf, 48 );
 #else
@@ -7418,19 +7425,23 @@ static void ssl_calc_finished_tls_sha384(
     MBEDTLS_SSL_DEBUG_BUF( 4, "finished sha512 state", (unsigned char *)
                    sha512.state, sizeof( sha512.state ) );
 #endif
-    mbedtls_sha512_finish( &sha512, padbuf );
+    ret = mbedtls_sha512_finish( &sha512, padbuf );
 
     mbedtls_sha512_free( &sha512 );
+    if( ret != 0 )
+        return( ret );
 #endif
 
-    ssl->handshake->tls_prf( session->master, 48, sender,
-                             padbuf, 48, buf, len );
+    ret = ssl->handshake->tls_prf( session->master, 48, sender,
+                                   padbuf, 48, buf, len );
 
     MBEDTLS_SSL_DEBUG_BUF( 3, "calc finished result", buf, len );
 
     mbedtls_platform_zeroize(  padbuf, sizeof( padbuf ) );
 
     MBEDTLS_SSL_DEBUG_MSG( 2, ( "<= calc  finished" ) );
+
+    return( ret );
 }
 #endif /* MBEDTLS_SHA384_C */
 
@@ -7532,7 +7543,12 @@ int mbedtls_ssl_write_finished( mbedtls_ssl_context *ssl )
 
     mbedtls_ssl_update_out_pointers( ssl, ssl->transform_negotiate );
 
-    ssl->handshake->calc_finished( ssl, ssl->out_msg + 4, ssl->conf->endpoint );
+    ret = ssl->handshake->calc_finished( ssl, ssl->out_msg + 4, ssl->conf->endpoint );
+    if( ret != 0 )
+    {
+        MBEDTLS_SSL_DEBUG_RET( 1, "calc_finished", ret );
+        return( ret );
+    }
 
     /*
      * RFC 5246 7.4.9 (Page 63) says 12 is the default length and ciphersuites
@@ -7643,7 +7659,12 @@ int mbedtls_ssl_parse_finished( mbedtls_ssl_context *ssl )
 
     MBEDTLS_SSL_DEBUG_MSG( 2, ( "=> parse finished" ) );
 
-    ssl->handshake->calc_finished( ssl, buf, ssl->conf->endpoint ^ 1 );
+    ret = ssl->handshake->calc_finished( ssl, buf, ssl->conf->endpoint ^ 1 );
+    if( ret != 0 )
+    {
+        MBEDTLS_SSL_DEBUG_RET( 1, "calc_finished", ret );
+        return( ret );
+    }
 
     if( ( ret = mbedtls_ssl_read_record( ssl, 1 ) ) != 0 )
     {

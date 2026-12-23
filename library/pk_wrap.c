@@ -37,6 +37,7 @@
 #endif
 
 #if defined(MBEDTLS_ECDSA_C)
+#include "mbedtls/asn1.h"
 #include "mbedtls/ecdsa.h"
 #endif
 
@@ -51,7 +52,6 @@
 #if defined(MBEDTLS_USE_PSA_CRYPTO)
 #include "psa/crypto.h"
 #include "mbedtls/psa_util.h"
-#include "mbedtls/asn1.h"
 #endif
 
 #if defined(MBEDTLS_PLATFORM_C)
@@ -864,7 +864,6 @@ static int ecdsa_can_do( mbedtls_pk_type_t type )
     return( type == MBEDTLS_PK_ECDSA );
 }
 
-#if defined(MBEDTLS_USE_PSA_CRYPTO)
 /*
  * An ASN.1 encoded signature is a sequence of two ASN.1 integers. Parse one of
  * those integers and convert it to the fixed-length encoding expected by PSA.
@@ -923,6 +922,20 @@ static int extract_ecdsa_sig( unsigned char **p, const unsigned char *end,
     return( 0 );
 }
 
+int mbedtls_pk_ecdsa_sig_to_raw( const unsigned char *sig, size_t sig_len,
+                                 unsigned char *raw, size_t int_size )
+{
+    int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
+    unsigned char *p = (unsigned char *) sig;
+    const unsigned char *end = sig + sig_len;
+
+    if( ( ret = extract_ecdsa_sig( &p, end, raw, int_size ) ) != 0 )
+        return( ret );
+
+    return( p == end ? 0 : MBEDTLS_ERR_PK_SIG_LEN_MISMATCH );
+}
+
+#if defined(MBEDTLS_USE_PSA_CRYPTO)
 static int ecdsa_verify_wrap( void *ctx_arg, mbedtls_md_type_t md_alg,
                        const unsigned char *hash, size_t hash_len,
                        const unsigned char *sig, size_t sig_len )

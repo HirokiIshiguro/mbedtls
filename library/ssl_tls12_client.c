@@ -58,6 +58,7 @@
 #if defined(TSIP_TLS_API_ENABLE)
 #include <platform.h> /* include bsp's platform.h before r_tsip_rx_if.h */
 #include "r_tsip_rx_if.h"
+#include "pk_wrap.h"
 #if defined(MBEDTLS_THREADING_C)
 #include "mbedtls/threading.h"
 extern mbedtls_threading_mutex_t mutexUseTsip;
@@ -2292,9 +2293,6 @@ static int ssl_parse_server_key_exchange( mbedtls_ssl_context *ssl )
 #if defined(TSIP_TLS_API_ENABLE)
     e_tsip_err_t tsip_ret;
     uint32_t public_key_type;
-    int r_pos, w_pos = 0;
-    int r_len, s_len, w_len = 0;
-    uint8_t dummy_sig_data[72] = {0};
     uint8_t parse_sig_data[256] = {0};
     uint8_t ephemeral_ecdh_pubkey[68] = {0};
     uint8_t dummy_qx[32] = {0};
@@ -2680,7 +2678,13 @@ start_processing:
                     560 );
 
             // modify digital signature data
-            memcpy( &parse_sig_data[0], p, 256 );
+            if( sig_len != sizeof( parse_sig_data ) )
+            {
+                mbedtls_ssl_send_alert_message( ssl, MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+                                                MBEDTLS_SSL_ALERT_MSG_DECRYPT_ERROR );
+                return( MBEDTLS_ERR_PK_SIG_LEN_MISMATCH );
+            }
+            memcpy( &parse_sig_data[0], p, sizeof( parse_sig_data ) );
         }
         else if( pk_alg == MBEDTLS_PK_ECDSA )
         {
@@ -2693,44 +2697,14 @@ start_processing:
                     96 );
 
             // modify digital signature data
-            memset( parse_sig_data, 0x00, 64 );
-            memcpy( dummy_sig_data, p, 72 );
-
-            /* copy r of ECDSA signature data */
-            r_pos = 3;
-            w_pos = 0;
-            r_len = dummy_sig_data[r_pos++];
-            w_len = r_len;
-            /* in the case that r length is 33 byte including padding byte */
-            if( r_len == 33 )
+            ret = mbedtls_pk_ecdsa_sig_to_raw( p, sig_len, parse_sig_data, 32 );
+            if( ret != 0 )
             {
-                r_pos++; // skip padding byte
-                w_len--; // copy size is 32 bytes
+                mbedtls_ssl_send_alert_message( ssl, MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+                                                MBEDTLS_SSL_ALERT_MSG_DECRYPT_ERROR );
+                MBEDTLS_SSL_DEBUG_RET( 1, "mbedtls_pk_ecdsa_sig_to_raw", ret );
+                return( ret );
             }
-            /* length of r is less than 32 bytes */
-            else if( r_len <= 31 )
-            {
-                w_pos += (32 - r_len);
-            }
-            memcpy( &parse_sig_data[w_pos], &dummy_sig_data[r_pos], w_len );
-
-            /* copy s of ECDSA signature data */
-            r_pos += (w_len + 1); // consider of tag(0x02) byte
-            w_pos += w_len;
-            s_len = dummy_sig_data[r_pos++];
-            w_len = s_len;
-            /* in the case that s length is 33 byte including padding byte */
-            if( s_len == 33 )
-            {
-                r_pos++;
-                w_len--;
-            }
-            /* length of s is less than 32 bytes */
-            else if( s_len <= 31 )
-            {
-                w_pos += (32 - s_len);
-            }
-            memcpy( &parse_sig_data[w_pos], &dummy_sig_data[r_pos], w_len );
         }
         else
         {
