@@ -7543,13 +7543,6 @@ int mbedtls_ssl_write_finished( mbedtls_ssl_context *ssl )
 
     mbedtls_ssl_update_out_pointers( ssl, ssl->transform_negotiate );
 
-    ret = ssl->handshake->calc_finished( ssl, ssl->out_msg + 4, ssl->conf->endpoint );
-    if( ret != 0 )
-    {
-        MBEDTLS_SSL_DEBUG_RET( 1, "calc_finished", ret );
-        return( ret );
-    }
-
     /*
      * RFC 5246 7.4.9 (Page 63) says 12 is the default length and ciphersuites
      * may define some other value. Currently (early 2016), no defined
@@ -7557,6 +7550,14 @@ int mbedtls_ssl_write_finished( mbedtls_ssl_context *ssl )
      * moved to TLS 1.3 now) so we can keep the hardcoded 12 here.
      */
     hash_len = 12;
+
+    ret = ssl->handshake->calc_finished( ssl, ssl->out_msg + 4, ssl->conf->endpoint );
+    if( ret != 0 )
+    {
+        MBEDTLS_SSL_DEBUG_RET( 1, "calc_finished", ret );
+        mbedtls_platform_zeroize( ssl->out_msg + 4, hash_len );
+        return( ret );
+    }
 
 #if defined(MBEDTLS_SSL_RENEGOTIATION)
     ssl->verify_data_len = hash_len;
@@ -7663,7 +7664,7 @@ int mbedtls_ssl_parse_finished( mbedtls_ssl_context *ssl )
     if( ret != 0 )
     {
         MBEDTLS_SSL_DEBUG_RET( 1, "calc_finished", ret );
-        return( ret );
+        goto exit;
     }
 
     if( ( ret = mbedtls_ssl_read_record( ssl, 1 ) ) != 0 )

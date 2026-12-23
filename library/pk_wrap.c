@@ -912,6 +912,9 @@ static int extract_ecdsa_sig( unsigned char **p, const unsigned char *end,
                 MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE ) ) != 0 )
         return( ret );
 
+    /* r and s must fill the sequence exactly. */
+    end = *p + tmp_size;
+
     /* Extract r */
     if( ( ret = extract_ecdsa_sig_int( p, end, sig, int_size ) ) != 0 )
         return( ret );
@@ -919,7 +922,7 @@ static int extract_ecdsa_sig( unsigned char **p, const unsigned char *end,
     if( ( ret = extract_ecdsa_sig_int( p, end, sig + int_size, int_size ) ) != 0 )
         return( ret );
 
-    return( 0 );
+    return( *p == end ? 0 : MBEDTLS_ERR_ASN1_LENGTH_MISMATCH );
 }
 
 int mbedtls_pk_ecdsa_sig_to_raw( const unsigned char *sig, size_t sig_len,

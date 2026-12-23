@@ -2513,12 +2513,13 @@ int tweak_tls13_certificate_msg_vector_len(
     return( 0 );
 }
 #endif /* MBEDTLS_TEST_HOOKS */
+/* Fail after writing a part of the verify data. */
 static int failing_calc_finished( mbedtls_ssl_context *ssl,
                                   unsigned char *buf, int from )
 {
     (void) ssl;
-    (void) buf;
     (void) from;
+    memset( buf, 0xa5, 6 );
     return( MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
 }
 
@@ -6038,6 +6039,8 @@ void finished_calculation_failure( )
 {
     mbedtls_ssl_context ssl;
     mbedtls_ssl_config conf;
+    const unsigned char zero[12] = { 0 };
+    int state;
 
     mbedtls_ssl_init( &ssl );
     mbedtls_ssl_config_init( &conf );
@@ -6047,10 +6050,14 @@ void finished_calculation_failure( )
                                              MBEDTLS_SSL_TRANSPORT_STREAM,
                                              MBEDTLS_SSL_PRESET_DEFAULT ), 0 );
     TEST_EQUAL( mbedtls_ssl_setup( &ssl, &conf ), 0 );
+    state = ssl.state;
 
     ssl.handshake->calc_finished = failing_calc_finished;
     TEST_EQUAL( mbedtls_ssl_write_finished( &ssl ), MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
+    ASSERT_COMPARE( ssl.out_msg + 4, sizeof( zero ), zero, sizeof( zero ) );
+    TEST_EQUAL( ssl.state, state );
     TEST_EQUAL( mbedtls_ssl_parse_finished( &ssl ), MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
+    TEST_EQUAL( ssl.state, state );
 
 exit:
     mbedtls_ssl_free( &ssl );
