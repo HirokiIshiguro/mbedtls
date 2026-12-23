@@ -2522,6 +2522,9 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
     uint32_t    pubkey_type;
     uint32_t    pubkey_outputtype;
     const mbedtls_x509_crt *issuer; /* issuer of 'child' below the trusted root */
+    /* Another trusted CA with the same name may be tried after a failure, and
+     * the whole chain has to be verified again for it: leave the global as it is. */
+    uint8_t     verify_cnt = crt_verify_cnt;
     size_t      c_keybitlen = mbedtls_pk_get_bitlen( &child->pk );
     size_t      p_keybitlen = mbedtls_pk_get_bitlen( &parent->pk );
     mbedtls_rsa_context *tmprsa;
@@ -2764,11 +2767,11 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
 
                 rootCA_cert_pflag = 0; // clear flag
 
-                while ( crt_verify_cnt > 0 )
+                while ( verify_cnt > 0 )
                 {
-                    crt_verify_cnt -= 1;
+                    verify_cnt -= 1;
                     issuer = child;
-                    child = get_ver_chain[crt_verify_cnt].crt;
+                    child = get_ver_chain[verify_cnt].crt;
 
                     tmprsa = mbedtls_pk_rsa( child->pk );
 
@@ -2907,11 +2910,11 @@ static int x509_crt_check_signature( const mbedtls_x509_crt *child,
 
                 rootCA_cert_pflag = 0; // clear flag
 
-                while( crt_verify_cnt > 0 )
+                while( verify_cnt > 0 )
                 {
-                    crt_verify_cnt -= 1;
+                    verify_cnt -= 1;
                     issuer = child;
-                    child = get_ver_chain[crt_verify_cnt].crt;
+                    child = get_ver_chain[verify_cnt].crt;
 
                     tmpecp = mbedtls_pk_ec( child->pk );
 

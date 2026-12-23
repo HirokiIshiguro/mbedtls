@@ -3544,26 +3544,28 @@ void mbedtls_ssl_handshake_free( mbedtls_ssl_context *ssl )
             uint8_t dummy_data[32];
             uint32_t dummy_len;
 
+            /* An error here must not stop the function: the rest of the
+             * handshake still has to be freed and cleared. */
 #if defined(MBEDTLS_THREADING_C)
-            int ret;
-            if( ( ret = mbedtls_mutex_lock( &mutexUseTsip ) ) != 0 )
+            int ret = mbedtls_mutex_lock( &mutexUseTsip );
+            if( ret != 0 )
             {
                 APP_ALL_PRINT( 1, "mbedtls_mutex_lock failed ret:%d\r\n", ret );
-                return;
             }
+            else
 #endif /* MBEDTLS_THREADING_C */
-
-            APP_ALL_PRINT( 5, "R_TSIP_Sha256Final called.\r\n" );
-            tsip_ret = R_TSIP_Sha256Final( &ssl->handshake->tsip_handshake_sha,
-                                            dummy_data,
-                                            &dummy_len );
-#if defined(MBEDTLS_THREADING_C)
-            mbedtls_mutex_unlock( &mutexUseTsip );
-#endif /* MBEDTLS_THREADING_C */
-            if( TSIP_SUCCESS != tsip_ret )
             {
-                APP_ALL_PRINT( 1, "R_TSIP_Sha256Final ret:%d \r\n", tsip_ret );
-                return;
+                APP_ALL_PRINT( 5, "R_TSIP_Sha256Final called.\r\n" );
+                tsip_ret = R_TSIP_Sha256Final( &ssl->handshake->tsip_handshake_sha,
+                                                dummy_data,
+                                                &dummy_len );
+#if defined(MBEDTLS_THREADING_C)
+                mbedtls_mutex_unlock( &mutexUseTsip );
+#endif /* MBEDTLS_THREADING_C */
+                if( TSIP_SUCCESS != tsip_ret )
+                {
+                    APP_ALL_PRINT( 1, "R_TSIP_Sha256Final ret:%d \r\n", tsip_ret );
+                }
             }
         }
 #endif /* TSIP_TLS_API_ENABLE */
