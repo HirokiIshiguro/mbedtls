@@ -6,6 +6,7 @@
 #include "mbedtls/base64.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/rsa.h"
+#include "pk_wrap.h"
 
 #include <limits.h>
 #include <stdint.h>
@@ -633,6 +634,55 @@ void pk_ec_test_vec( int type, int id, data_t * key, data_t * hash,
 
 exit:
     mbedtls_pk_free( &pk );
+    USE_PSA_DONE( );
+}
+/* END_CASE */
+
+/* BEGIN_CASE depends_on:MBEDTLS_ECDSA_C */
+void pk_ecdsa_sig_to_raw( data_t *sig, data_t *expected, int expected_ret )
+{
+    unsigned char *exact = NULL;
+    unsigned char *raw = NULL;
+
+    /* Exact-size heap buffers, so that memory checkers see any overflow. */
+    ASSERT_ALLOC( exact, sig->len );
+    memcpy( exact, sig->x, sig->len );
+    ASSERT_ALLOC( raw, 64 );
+    memset( raw, 0xff, 64 );
+
+    TEST_EQUAL( mbedtls_pk_ecdsa_sig_to_raw( exact, sig->len, raw, 32 ),
+                expected_ret );
+    if( expected_ret == 0 )
+        ASSERT_COMPARE( raw, 64, expected->x, expected->len );
+
+exit:
+    mbedtls_free( exact );
+    mbedtls_free( raw );
+}
+/* END_CASE */
+
+/* BEGIN_CASE depends_on:MBEDTLS_PK_PARSE_C:MBEDTLS_FS_IO */
+void pk_check_cert_sig( char *issuer_file, char *subject_file, int sig_pk,
+                        int sig_len, int read_len, int expected_ret )
+{
+    mbedtls_pk_context issuer, subject;
+
+    mbedtls_pk_init( &issuer );
+    mbedtls_pk_init( &subject );
+    USE_PSA_INIT( );
+
+    TEST_EQUAL( mbedtls_pk_parse_keyfile( &issuer, issuer_file, NULL,
+                                          mbedtls_test_rnd_std_rand, NULL ), 0 );
+    TEST_EQUAL( mbedtls_pk_parse_keyfile( &subject, subject_file, NULL,
+                                          mbedtls_test_rnd_std_rand, NULL ), 0 );
+
+    TEST_EQUAL( mbedtls_pk_check_cert_sig( &issuer, &subject, sig_pk,
+                                           sig_len, read_len ),
+                expected_ret );
+
+exit:
+    mbedtls_pk_free( &issuer );
+    mbedtls_pk_free( &subject );
     USE_PSA_DONE( );
 }
 /* END_CASE */

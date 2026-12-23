@@ -3450,3 +3450,15 @@ cookie_parsing:"16fefd0000000000000000002F010000de000000000000011efefd7b72727272
 
 TLS 1.3 srv Certificate msg - wrong vector lengths
 tls13_server_certificate_msg_invalid_vector_len
+
+TLS 1.3 key share: longest public key
+tls13_read_public_ecdhe_share_length:0:0
+
+TLS 1.3 key share: public key 1 byte too long
+tls13_read_public_ecdhe_share_length:1:MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE
+
+TLS 1.3 key share: public key 1000 bytes too long
+tls13_read_public_ecdhe_share_length:1000:MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE
+
+TLS 1.2 Finished: the calculation fails
+finished_calculation_failure:

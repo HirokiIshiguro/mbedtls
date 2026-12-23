@@ -37,6 +37,7 @@
 #endif
 
 #if defined(MBEDTLS_ECDSA_C)
+#include "mbedtls/asn1.h"
 #include "mbedtls/ecdsa.h"
 #endif
 
@@ -51,7 +52,6 @@
 #if defined(MBEDTLS_USE_PSA_CRYPTO)
 #include "psa/crypto.h"
 #include "mbedtls/psa_util.h"
-#include "mbedtls/asn1.h"
 #endif
 
 #if defined(MBEDTLS_PLATFORM_C)
@@ -864,7 +864,6 @@ static int ecdsa_can_do( mbedtls_pk_type_t type )
     return( type == MBEDTLS_PK_ECDSA );
 }
 
-#if defined(MBEDTLS_USE_PSA_CRYPTO)
 /*
  * An ASN.1 encoded signature is a sequence of two ASN.1 integers. Parse one of
  * those integers and convert it to the fixed-length encoding expected by PSA.
@@ -913,6 +912,9 @@ static int extract_ecdsa_sig( unsigned char **p, const unsigned char *end,
                 MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE ) ) != 0 )
         return( ret );
 
+    /* r and s must fill the sequence exactly. */
+    end = *p + tmp_size;
+
     /* Extract r */
     if( ( ret = extract_ecdsa_sig_int( p, end, sig, int_size ) ) != 0 )
         return( ret );
@@ -920,9 +922,23 @@ static int extract_ecdsa_sig( unsigned char **p, const unsigned char *end,
     if( ( ret = extract_ecdsa_sig_int( p, end, sig + int_size, int_size ) ) != 0 )
         return( ret );
 
-    return( 0 );
+    return( *p == end ? 0 : MBEDTLS_ERR_ASN1_LENGTH_MISMATCH );
 }
 
+int mbedtls_pk_ecdsa_sig_to_raw( const unsigned char *sig, size_t sig_len,
+                                 unsigned char *raw, size_t int_size )
+{
+    int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
+    unsigned char *p = (unsigned char *) sig;
+    const unsigned char *end = sig + sig_len;
+
+    if( ( ret = extract_ecdsa_sig( &p, end, raw, int_size ) ) != 0 )
+        return( ret );
+
+    return( p == end ? 0 : MBEDTLS_ERR_PK_SIG_LEN_MISMATCH );
+}
+
+#if defined(MBEDTLS_USE_PSA_CRYPTO)
 static int ecdsa_verify_wrap( void *ctx_arg, mbedtls_md_type_t md_alg,
                        const unsigned char *hash, size_t hash_len,
                        const unsigned char *sig, size_t sig_len )
@@ -1657,5 +1673,47 @@ const mbedtls_pk_info_t mbedtls_pk_rsa_opaque_info = {
 };
 
 #endif /* MBEDTLS_USE_PSA_CRYPTO */
+
+#if defined(MBEDTLS_ECDSA_C)
+static int pk_is_p256( const mbedtls_pk_context *pk )
+{
+    const mbedtls_ecp_keypair *ec = mbedtls_pk_ec( *pk );
+
+    return( ec != NULL && ec->grp.id == MBEDTLS_ECP_DP_SECP256R1 );
+}
+#endif /* MBEDTLS_ECDSA_C */
+
+int mbedtls_pk_check_cert_sig( const mbedtls_pk_context *issuer,
+                               const mbedtls_pk_context *subject,
+                               mbedtls_pk_type_t sig_pk, size_t sig_len,
+                               size_t read_len )
+{
+    switch( sig_pk )
+    {
+#if defined(MBEDTLS_RSA_C)
+        case MBEDTLS_PK_RSA:
+        case MBEDTLS_PK_RSASSA_PSS:
+            if( mbedtls_pk_get_type( issuer ) != MBEDTLS_PK_RSA ||
+                mbedtls_pk_get_type( subject ) != MBEDTLS_PK_RSA )
+                return( MBEDTLS_ERR_PK_TYPE_MISMATCH );
+            if( mbedtls_pk_get_bitlen( issuer ) != read_len * 8 ||
+                sig_len != read_len )
+                return( MBEDTLS_ERR_PK_SIG_LEN_MISMATCH );
+            return( 0 );
+#endif /* MBEDTLS_RSA_C */
+
+#if defined(MBEDTLS_ECDSA_C)
+        case MBEDTLS_PK_ECDSA:
+            if( ! pk_is_p256( issuer ) || ! pk_is_p256( subject ) )
+                return( MBEDTLS_ERR_PK_TYPE_MISMATCH );
+            if( read_len != 64 )
+                return( MBEDTLS_ERR_PK_SIG_LEN_MISMATCH );
+            return( 0 );
+#endif /* MBEDTLS_ECDSA_C */
+
+        default:
+            return( MBEDTLS_ERR_PK_TYPE_MISMATCH );
+    }
+}
 
 #endif /* MBEDTLS_PK_C */

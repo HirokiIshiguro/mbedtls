@@ -1807,6 +1807,13 @@ int mbedtls_ssl_tls13_read_public_ecdhe_share( mbedtls_ssl_context *ssl,
 #endif
 
     /* Store peer's ECDH public key. */
+    if( peerkey_len > sizeof( handshake->ecdh_psa_peerkey ) )
+    {
+        MBEDTLS_SSL_DEBUG_MSG( 1, ( "Invalid public key length: %u > %" MBEDTLS_PRINTF_SIZET,
+                                    (unsigned) peerkey_len,
+                                    sizeof( handshake->ecdh_psa_peerkey ) ) );
+        return( MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE );
+    }
     memcpy( handshake->ecdh_psa_peerkey, p, peerkey_len );
     handshake->ecdh_psa_peerkey_len = peerkey_len;
 

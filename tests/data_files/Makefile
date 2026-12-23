@@ -1131,6 +1131,24 @@ ecdsa_secp521r1.crt: ecdsa_secp521r1.csr
 all_final += ecdsa_secp521r1.crt ecdsa_secp521r1.key
 tls13_certs: ecdsa_secp521r1.crt ecdsa_secp521r1.key
 
+# RSA-2048 root -> RSA-4096 intermediate -> RSA-2048 end entity
+rsa4096_int_root.crt: rsa_pkcs1_2048_clear.pem
+	$(OPENSSL) req -x509 -new -key $< -sha256 -days 7300 -set_serial 1 \
+		-subj "/C=NL/O=PolarSSL/CN=RSA-2048 root" \
+		-addext "basicConstraints=critical,CA:TRUE" -out $@
+rsa4096_int_ca.crt: rsa_pkcs1_4096_clear.pem rsa4096_int_root.crt
+	echo "basicConstraints=critical,CA:TRUE" > rsa4096_int_ca.ext
+	$(OPENSSL) req -new -key $< -subj "/C=NL/O=PolarSSL/CN=RSA-4096 intermediate" | \
+	$(OPENSSL) x509 -req -CA rsa4096_int_root.crt -CAkey rsa_pkcs1_2048_clear.pem \
+		-set_serial 2 -sha256 -days 7300 -extfile rsa4096_int_ca.ext -out $@
+all_intermediate += rsa4096_int_ca.crt rsa4096_int_ca.ext
+rsa4096_int_chain.crt: rsa_pkcs1_2048_clear.pem rsa4096_int_ca.crt
+	$(OPENSSL) req -new -key $< -subj "/C=NL/O=PolarSSL/CN=localhost" | \
+	$(OPENSSL) x509 -req -CA rsa4096_int_ca.crt -CAkey rsa_pkcs1_4096_clear.pem \
+		-set_serial 3 -sha256 -days 7300 -out $@
+	cat rsa4096_int_ca.crt >> $@
+all_final += rsa4096_int_root.crt rsa4096_int_chain.crt
+
 ################################################################
 #### Diffie-Hellman parameters
 ################################################################

@@ -2513,6 +2513,16 @@ int tweak_tls13_certificate_msg_vector_len(
     return( 0 );
 }
 #endif /* MBEDTLS_TEST_HOOKS */
+/* Fail after writing a part of the verify data. */
+static int failing_calc_finished( mbedtls_ssl_context *ssl,
+                                  unsigned char *buf, int from )
+{
+    (void) ssl;
+    (void) from;
+    memset( buf, 0xa5, 6 );
+    return( MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
+}
+
 /* END_HEADER */
 
 /* BEGIN_DEPENDENCIES
@@ -5982,6 +5992,76 @@ exit:
     mbedtls_endpoint_free( &server_ep, NULL );
     free_handshake_options( &client_options );
     free_handshake_options( &server_options );
+    USE_PSA_DONE( );
+}
+/* END_CASE */
+
+/* BEGIN_CASE depends_on:MBEDTLS_SSL_CLI_C:MBEDTLS_SSL_PROTO_TLS1_3:MBEDTLS_ECDH_C */
+void tls13_read_public_ecdhe_share_length( int excess, int expected_ret )
+{
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    unsigned char *buf = NULL;
+    size_t key_len;
+
+    mbedtls_ssl_init( &ssl );
+    mbedtls_ssl_config_init( &conf );
+    USE_PSA_INIT( );
+
+    TEST_EQUAL( mbedtls_ssl_config_defaults( &conf, MBEDTLS_SSL_IS_CLIENT,
+                                             MBEDTLS_SSL_TRANSPORT_STREAM,
+                                             MBEDTLS_SSL_PRESET_DEFAULT ), 0 );
+    TEST_EQUAL( mbedtls_ssl_setup( &ssl, &conf ), 0 );
+
+    key_len = sizeof( ssl.handshake->ecdh_psa_peerkey ) + excess;
+    ASSERT_ALLOC( buf, 2 + key_len );
+    MBEDTLS_PUT_UINT16_BE( key_len, buf, 0 );
+    memset( buf + 2, 0xa5, key_len );
+
+    TEST_EQUAL( mbedtls_ssl_tls13_read_public_ecdhe_share( &ssl, buf, 2 + key_len ),
+                expected_ret );
+    if( expected_ret == 0 )
+        ASSERT_COMPARE( ssl.handshake->ecdh_psa_peerkey,
+                        ssl.handshake->ecdh_psa_peerkey_len, buf + 2, key_len );
+    else
+        TEST_EQUAL( ssl.handshake->ecdh_psa_peerkey_len, 0 );
+
+exit:
+    mbedtls_free( buf );
+    mbedtls_ssl_free( &ssl );
+    mbedtls_ssl_config_free( &conf );
+    USE_PSA_DONE( );
+}
+/* END_CASE */
+
+/* BEGIN_CASE depends_on:MBEDTLS_SSL_CLI_C:MBEDTLS_SSL_PROTO_TLS1_2 */
+void finished_calculation_failure( )
+{
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    const unsigned char zero[12] = { 0 };
+    int state;
+
+    mbedtls_ssl_init( &ssl );
+    mbedtls_ssl_config_init( &conf );
+    USE_PSA_INIT( );
+
+    TEST_EQUAL( mbedtls_ssl_config_defaults( &conf, MBEDTLS_SSL_IS_CLIENT,
+                                             MBEDTLS_SSL_TRANSPORT_STREAM,
+                                             MBEDTLS_SSL_PRESET_DEFAULT ), 0 );
+    TEST_EQUAL( mbedtls_ssl_setup( &ssl, &conf ), 0 );
+    state = ssl.state;
+
+    ssl.handshake->calc_finished = failing_calc_finished;
+    TEST_EQUAL( mbedtls_ssl_write_finished( &ssl ), MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
+    ASSERT_COMPARE( ssl.out_msg + 4, sizeof( zero ), zero, sizeof( zero ) );
+    TEST_EQUAL( ssl.state, state );
+    TEST_EQUAL( mbedtls_ssl_parse_finished( &ssl ), MBEDTLS_ERR_PLATFORM_HW_ACCEL_FAILED );
+    TEST_EQUAL( ssl.state, state );
+
+exit:
+    mbedtls_ssl_free( &ssl );
+    mbedtls_ssl_config_free( &conf );
     USE_PSA_DONE( );
 }
 /* END_CASE */

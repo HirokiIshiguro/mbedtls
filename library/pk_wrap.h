@@ -107,6 +107,20 @@ struct mbedtls_pk_info_t
     void (*debug_func)( const void *ctx, mbedtls_pk_debug_item *items );
 
 };
+
+/*
+ * Check a certificate signature before it is passed to a verifier that reads
+ * a fixed number of bytes: read_len is 256 (RSA-2048), 512 (RSA-4096) or
+ * 64 (ECDSA P-256, r || s). The key of the issuer must have the matching type
+ * and size, and an RSA signature must be read_len bytes long. The key of the
+ * subject must have the same type as the signature. The encoding of an ECDSA
+ * signature is checked by mbedtls_pk_ecdsa_sig_to_raw().
+ */
+int mbedtls_pk_check_cert_sig( const mbedtls_pk_context *issuer,
+                               const mbedtls_pk_context *subject,
+                               mbedtls_pk_type_t sig_pk, size_t sig_len,
+                               size_t read_len );
+
 #if defined(MBEDTLS_PK_RSA_ALT_SUPPORT)
 /* Container for RSA-alt */
 typedef struct
@@ -129,6 +143,14 @@ extern const mbedtls_pk_info_t mbedtls_eckeydh_info;
 
 #if defined(MBEDTLS_ECDSA_C)
 extern const mbedtls_pk_info_t mbedtls_ecdsa_info;
+
+/*
+ * Convert a DER-encoded ECDSA signature to r || s, each left-padded with zeros
+ * to int_size bytes. raw must have room for 2 * int_size bytes. Fails if r or s
+ * does not fit in int_size bytes or if sig_len is not the exact length.
+ */
+int mbedtls_pk_ecdsa_sig_to_raw( const unsigned char *sig, size_t sig_len,
+                                 unsigned char *raw, size_t int_size );
 #endif
 
 #if defined(MBEDTLS_PK_RSA_ALT_SUPPORT)
